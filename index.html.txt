@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CRM SADASSUR - Multi-Assureurs</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'sadassur-blue': '#1e3a8a', // Dark Blue
+                        'sadassur-teal': '#0d9488', // Teal Accent
+                        'sadassur-light': '#f0f9ff', // Light Background
+                        'sadassur-success': '#10b981',
+                        'sadassur-warning': '#f59e0b',
+                        'sadassur-danger': '#ef4444',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="bg-gray-50">
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, serverTimestamp, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ATTENTION : Ces variables doivent être définies par votre environnement de déploiement (Firebase Functions, Vercel, etc.)
+        // Pour un test local simple, laissez les valeurs par défaut.
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-sadassur-app';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : { /* Faux config pour tests locaux */ };
+
+        let app;
+        let db;
+        let auth;
+        let userId = null;
+        let isAuthReady = false;
+
+        setLogLevel('Debug'); // Configuration du niveau de log
+
+        // Initialisation et Authentification Firebase
+        const initFirebase = async () => {
+            try {
+                // Tente l'initialisation complète
+                if (Object.keys(firebaseConfig).length > 0) {
+                    app = initializeApp(firebaseConfig);
+                    db = getFirestore(app);
+                    auth = getAuth(app);
+                } else {
+                    console.warn("Firebase config manquante. Exécution en mode démo local.");
+                    window.App.isDemoMode = true;
+                }
+                
+                // Gérer le changement d'état d'authentification
+                if (!window.App.isDemoMode) {
+                    onAuthStateChanged(auth, async (user) => {
+                        if (user) {
+                            userId = user.uid;
+                        } else {
+                            try {
+                                const result = await signInAnonymously(auth);
+                                userId = result.user.uid;
+                            } catch (error) {
+                                console.error("Erreur lors de la connexion anonyme:", error);
+                            }
+                        }
+                        isAuthReady = true;
+                        document.getElementById('user-id-display').textContent = userId ? `Connecté: ${userId.substring(0, 8)}...` : 'Déconnecté (Démo)';
+                        window.App.db = db;
+                        window.App.auth = auth;
+                        window.App.userId = userId;
+                        window.App.initializeData(); // Charge les données, Firestore ou Démo
+                    });
+
+                    // Tenter la connexion avec le token initial s'il est fourni
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else if (!auth.currentUser) {
+                        await signInAnonymously(auth);
+                    }
+                } else {
+                    // Mode Démo: Chargement direct des données de démo
+                    isAuthReady = true;
+                    userId = 'demo-user-1234';
+                    document.getElementById('user-id-display').textContent = 'Mode Démo (Local)';
+                    window.App.isDemoMode = true;
+                    window.App.initializeData();
+                }
+
+            } catch (error) {
+                console.error("Erreur d'initialisation Firebase (Basculement en démo):", error);
+                window.App.showToast("Erreur Firebase: Bascule en mode Démo local.", 'error');
+                isAuthReady = true;
+                window.App.isDemoMode = true;
+                document.getElementById('user-id-display').textContent = 'Mode Démo (Local)';
+                window.App.initializeData();
+            }
+        };
+
+        window.initFirebase = initFirebase;
+    </script>
+
+    <div id="app" class="min-h-screen flex flex-col">
+
+        <header class="bg-white shadow-lg sticky top-0 z-10">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center">
+                <div class="flex items-center space-x-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-shield-half"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 22V2"/></svg>
+                    <h1 class="text-2xl font-bold text-sadassur-blue">SADASSUR CRM</h1>
+                </div>
+                <div class="text-sm text-gray-500 font-medium" id="user-id-display">Connexion en cours...</div>
+            </div>
+
+            <nav class="bg-gray-50 border-t border-gray-200">
+                <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    <div class="flex space-x-1 sm:space-x-4">
+                        <button class="tab-button py-3 px-3 text-gray-600 hover:text-sadassur-teal transition duration-150 active" data-tab="clients" onclick="App.switchTab('clients')">Fiches Clients</button>
+                        <button class="tab-button py-3 px-3 text-gray-600 hover:text-sadassur-teal transition duration-150" data-tab="devis" onclick="App.switchTab('devis')">Tarification & Devis</button>
+                        <button class="tab-button py-3 px-3 text-gray-600 hover:text-sadassur-teal transition duration-150" data-tab="contrats" onclick="App.switchTab('contrats')">Suivi Contrats</button>
+                        <button class="tab-button py-3 px-3 text-gray-600 hover:text-sadassur-teal transition duration-150" data-tab="dashboard" onclick="App.switchTab('dashboard')">Performance Conseillers</button>
+                    </div>
+                </div>
+            </nav>
+        </header>
+
+        <main class="flex-grow max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6">
+            
+            <div id="clients-tab" class="tab-content">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-3xl font-semibold text-gray-800">Portefeuille Clients</h2>
+                    <button onclick="App.openClientModal()" class="flex items-center px-4 py-2 bg-sadassur-teal text-white rounded-lg shadow-md hover:bg-teal-600 transition duration-150 transform hover:scale-[1.02]">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-user-plus mr-2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="16" x2="22" y1="11" y2="11"/></svg>
+                        Nouvelle Fiche
+                    </button>
+                </div>
+
+                <div class="mb-6 bg-white p-4 rounded-xl shadow-sm flex flex-col sm:flex-row gap-4">
+                    <input type="text" id="search-input" oninput="App.filterClients()" placeholder="Rechercher par Nom, Type ou ID..." class="flex-grow p-2 border border-gray-300 rounded-lg focus:ring-sadassur-teal focus:border-sadassur-teal transition">
+                    <select id="filter-status" onchange="App.filterClients()" class="p-2 border border-gray-300 rounded-lg w-full sm:w-1/4 focus:ring-sadassur-teal focus:border-sadassur-teal transition dob-select">
+                        <option value="">Tous les Statuts</option>
+                        </select>
+                </div>
+
+                <div id="client-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 scrollable-content">
+                    <p id="no-clients" class="col-span-full text-center text-gray-500 hidden">Aucune fiche client trouvée.</p>
+                </div>
+            </div>
+
+            <div id="devis-tab" class="tab-content hidden">
+                <h2 class="text-3xl font-semibold text-gray-800 mb-6">Tarification et Devis Multi-Assureurs</h2>
+                <div class="bg-sadassur-light p-6 rounded-xl shadow-lg mb-6">
+                    <p class="text-sadassur-blue font-semibold mb-3">Sélectionnez une fiche client pour effectuer une simulation :</p>
+                    <select id="devis-client-select" onchange="App.simulatePricing()" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-sadassur-teal focus:border-sadassur-teal transition dob-select">
+                        <option value="">-- Choisir un client --</option>
+                    </select>
+                </div>
+
+                <div id="pricing-results" class="space-y-6">
+                    <div id="no-pricing-client" class="text-center text-gray-500 p-8 bg-white rounded-xl shadow-md">
+                        <p>Veuillez sélectionner un client dans la liste ci-dessus pour simuler une tarification.</p>
+                    </div>
+                </div>
+            </div>
+
+            <div id="contrats-tab" class="tab-content hidden">
+                <h2 class="text-3xl font-semibold text-gray-800 mb-6">Suivi des Contrats et Souscriptions</h2>
+                <div id="contract-list" class="space-y-4 scrollable-content">
+                    <p id="no-contracts" class="text-center text-gray-500 p-8 bg-white rounded-xl shadow-md">Aucun contrat en cours de souscription ou actif. Qualifiez de nouveaux prospects!</p>
+                </div>
+            </div>
+
+            <div id="dashboard-tab" class="tab-content hidden">
+                <h2 class="text-3xl font-semibold text-gray-800 mb-6">Dashboard de Performance Conseillers</h2>
+                <div class="bg-white p-6 rounded-xl shadow-lg mb-6 flex flex-col md:flex-row justify-between items-center">
+                    <h3 class="text-xl font-semibold text-sadassur-blue mb-4 md:mb-0">Statistiques Globales</h3>
+                    <div id="global-stats" class="text-lg grid grid-cols-2 gap-4 w-full md:w-auto">
+                        </div>
+                </div>
+
+                <div id="advisor-performance-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 scrollable-content">
+                    </div>
+            </div>
+            
+        </main>
+        
+        <div id="toast-container" class="fixed bottom-4 right-4 space-y-2 z-50">
+            </div>
+
+    </div>
+
+    <div id="client-modal" class="hidden fixed inset-0 bg-gray-900 bg-opacity-75 z-50 overflow-y-auto">
+        <div class="flex items-start justify-center min-h-screen pt-12 pb-6 px-4">
+            <div class="bg-white rounded-xl shadow-2xl w-full max-w-4xl transform transition-all duration-300 my-8">
+                
+                <div class="p-6 border-b border-gray-200 flex justify-between items-center bg-sadassur-light rounded-t-xl">
+                    <h3 class="text-2xl font-bold text-sadassur-blue" id="modal-title">Nouvelle Fiche Client</h3>
+                    <button type="button" onclick="App.closeClientModal()" class="text-gray-400 hover:text-gray-600">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                    </button>
+                </div>
+
+                <form id="client-form" class="p-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+                    <div class="lg:col-span-1 space-y-4">
+                        <h4 class="text-lg font-semibold text-sadassur-teal border-b pb-1">Identification</h4>
+                        
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">Nom et Prénom (*)</label>
+                            <input type="text" id="formClientName" name="name" required oninput="App.handleFormInputChange(event)" class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-sadassur-teal focus:ring-sadassur-teal p-2">
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">Adresse Email</label>
+                            <input type="email" id="formClientEmail" name="email" oninput="App.handleFormInputChange(event)" class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-sadassur-teal focus:ring-sadassur-teal p-2">
+                        </div>
+                        
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">Téléphone</label>
+                            <input type="text" id="formClientPhone" name="phone" oninput="App.handleFormInputChange(event)" class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-sadassur-teal focus:ring-sadassur-teal p-2">
+                        </div>
+
+                        <h4 class="text-lg font-semibold text-sadassur-teal border-b pb-1 pt-4">Qualification / Statut</h4>
+                        
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">Statut du Prospect (*)</label>
+                            <select id="formClientStatus" name="status" required onchange="App.handleFormInputChange(event)" class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-sadassur-teal focus:ring-sadassur-teal p-2 bg-white dob-select">
+                                </select>
+                        </div>
+                        
+                        <div id="advisor-display" class="p-3 bg-gray-100 rounded-lg text-sm">
+                            <label class="block text-xs font-medium text-gray-600">Conseiller Attribué:</label>
+                            <span id="formClientAdvisorName" class="font-semibold text-sadassur-blue"></span>
+                            <input type="hidden" id="formClientAdvisorId" name="advisorId">
+                        </div>
+                    </div>
+
+                    <div class="lg:col-span-2 space-y-4">
+                        <h4 class="text-lg font-semibold text-sadassur-teal border-b pb-1">Données Risque</h4>
+
+                        <div class="flex space-x-4">
+                            <div class="flex-1">
+                                <label class="block text-sm font-medium text-gray-700">Type d'Assurance (*)</label>
+                                <select id="formClientInsuranceType" name="insuranceType" required onchange="App.handleFormInputChange(event)" class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-sadassur-teal focus:ring-sadassur-teal p-2 bg-white dob-select">
+                                    </select>
+                            </div>
+                            <div class="flex-1">
+                                <label class="block text-sm font-medium text-gray-700" id="risk-value-label">Capital Emprunté (€)</label>
+                                <input type="number" id="formClientRiskValue" name="riskValue" required oninput="App.handleFormInputChange(event)" class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-sadassur-teal focus:ring-sadassur-teal p-2" min="1000">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">Date de Naissance (*)</label>
+                            <div class="mt-1 flex space-x-2">
+                                <select id="formDobDay" name="dobDay" onchange="App.handleDobChange()" class="flex-1 rounded-lg border-gray-300 shadow-sm focus:border-sadassur-teal focus:ring-sadassur-teal p-2 bg-white dob-select">
+                                    <option value="">Jour</option>
+                                    </select>
+                                <select id="formDobMonth" name="dobMonth" onchange="App.handleDobChange()" class="flex-1 rounded-lg border-gray-300 shadow-sm focus:border-sadassur-teal focus:ring-sadassur-teal p-2 bg-white dob-select">
+                                    <option value="">Mois</option>
+                                    </select>
+                                <select id="formDobYear" name="dobYear" onchange="App.handleDobChange()" class="flex-1 rounded-lg border-gray-300 shadow-sm focus:border-sadassur-teal focus:ring-sadassur-teal p-2 bg-white dob-select">
+                                    <option value="">Année</option>
+                                    </select>
+                                <input type="hidden" id="formClientDob" name="dob">
+                            </div>
+                        </div>
+
+                        <h4 class="text-lg font-semibold text-sadassur-teal border-b pb-1 pt-4">Documents / Signature Électronique</h4>
+
+                        <div id="documents-section" class="space-y-3 p-4 border border-dashed border-sadassur-teal rounded-lg bg-sadassur-light">
+                            <p class="text-sm font-medium text-sadassur-blue">Cliquez pour faire progresser le statut du dossier (Simulation)</p>
+                            
+                            <div class="flex justify-between items-center text-sm p-2 bg-white rounded-md shadow-sm">
+                                <span>1. Dossier Initial du Prospect</span>
+                                <button type="button" onclick="App.updateDocumentStatus('docs')" class="text-xs px-3 py-1 bg-sadassur-blue text-white rounded-md hover:bg-sadassur-teal transition">Marquer Reçu</button>
+                            </div>
+                            
+                            <div class="flex justify-between items-center text-sm p-2 bg-white rounded-md shadow-sm">
+                                <span>2. Proposition Signée (e-Signature)</span>
+                                <button type="button" onclick="App.updateDocumentStatus('signature')" class="text-xs px-3 py-1 bg-sadassur-blue text-white rounded-md hover:bg-sadassur-teal transition">Marquer Signé</button>
+                            </div>
+                            
+                            <div class="flex justify-between items-center text-sm p-2 bg-white rounded-md shadow-sm">
+                                <span>3. Confirmation Assureur (Émission)</span>
+                                <button type="button" onclick="App.updateDocumentStatus('actif')" class="text-xs px-3 py-1 bg-sadassur-blue text-white rounded-md hover:bg-sadassur-teal transition">Marquer Contrat Actif</button>
+                            </div>
+
+                            <p class="text-xs text-gray-500 mt-2">Ce système simule l'étape de dépôt de documents/signature et met à jour le statut.</p>
+                        </div>
+
+                    </div>
+                    
+                    <div class="lg:col-span-3 pt-4 border-t border-gray-200 flex justify-between items-center">
+                        <button type="button" id="delete-client-btn" onclick="App.deleteClient()" class="px-4 py-2 bg-sadassur-danger text-white rounded-lg shadow-md hover:bg-red-700 transition duration-150 hidden">
+                            Supprimer la Fiche
+                        </button>
+                        
+                        <div class="space-x-4">
+                            <button type="button" onclick="App.closeClientModal()" class="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg shadow-md hover:bg-gray-300 transition duration-150">
+                                Annuler
+                            </button>
+                            <button type="submit" onclick="App.saveClient(event)" class="px-6 py-2 bg-sadassur-teal text-white rounded-lg shadow-md hover:bg-teal-600 transition duration-150 transform hover:scale-[1.02]">
+                                Enregistrer la Fiche
+                            </button>
+                        </div>
+                    </div>
+                </form>
+
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            window.App.initUI();
+        });
+    </script>
+</body>
+</html>

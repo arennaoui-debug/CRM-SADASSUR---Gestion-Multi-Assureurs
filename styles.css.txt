@@ -1,0 +1,30 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+
+/* Réinitialisation de la police pour le corps et couleur de fond (si pas géré par Tailwind) */
+body { 
+    font-family: 'Inter', sans-serif; 
+    background-color: #f8fafc; /* bg-gray-50 */
+}
+
+/* Style pour l'onglet actif */
+.tab-button.active {
+    border-bottom: 3px solid #0d9488; /* sadassur-teal */
+    color: #0d9488; /* sadassur-teal */
+    font-weight: 600;
+}
+
+/* Zone de contenu défilant */
+.scrollable-content {
+    height: calc(100vh - 120px); /* Ajustement pour le header et le padding de la main */
+    overflow-y: auto;
+    scrollbar-width: thin;
+}
+
+/* Style pour les selects de date de naissance pour désactiver l'apparence native et ajouter une flèche personnalisée */
+.dob-select {
+    appearance: none; /* Désactiver l'apparence native */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%234b5563' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.5rem center;
+    padding-right: 2rem;
+}
